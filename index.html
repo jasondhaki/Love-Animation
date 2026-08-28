@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#140d1a">
+<title>A heart, drawn in text</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Jost:wght@300;400&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --void:#140d1a;
+    --glow:#2b1422; /* Deep crimson/purple for the radial depth */
+    --rose:#f78ac0;
+    --deep:#e0518e;
+    --dust:#8a7385;
+    --paper:#f3e9ee;
+  }
+
+  *{ box-sizing:border-box; }
+
+  html{
+    background:var(--void);
+    color-scheme:dark;
+  }
+
+  html,body{ min-height:100%; }
+
+  body{
+    margin:0;
+    min-height:100vh;
+    background:var(--void);
+    /* Adds the subtle radial vignette behind the 3D canvas */
+    background:radial-gradient(circle at center 45%, var(--glow) 0%, var(--void) 65%);
+    color:var(--paper);
+    font-family:'Jost',system-ui,sans-serif;
+    font-weight:300;
+    -webkit-font-smoothing:antialiased;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:clamp(16px,3vh,36px);
+    padding:clamp(20px,4vh,56px) 20px;
+    overflow-x:hidden;
+  }
+
+  #stage{
+    position:relative;
+    width:min(92vw,680px);
+    height:min(92vw,680px);
+    background:none;
+    border:0;
+    box-shadow:none;
+  }
+  /* mix-blend-mode:screen treats black as "no change" against the page
+     behind it, so the canvas's own black backing disappears and only the
+     glowing text shows — this is what actually removes the box, since a
+     truly transparent alpha channel doesn't survive the bloom pass below */
+  #stage canvas{
+    display:block;
+    width:100%;
+    height:100%;
+    background:none;
+    border:0;
+    box-shadow:none;
+    mix-blend-mode:screen;
+  }
+
+  #fallback{
+    position:absolute;
+    inset:0;
+    display:none;
+    align-items:center;
+    justify-content:center;
+    text-align:center;
+    padding:24px;
+    font-size:14px;
+    line-height:1.6;
+    color:var(--dust);
+  }
+  #fallback.show{ display:flex; }
+
+  /* Slow breathing animation for the text block */
+  @keyframes slowBreath {
+    0%, 100% { opacity: 0.65; }
+    50% { opacity: 1; }
+  }
+
+  .words{
+    text-align:center;
+    max-width:34ch;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:14px;
+    animation: slowBreath 6s ease-in-out infinite;
+  }
+
+  .eyebrow{
+    margin:0;
+    font-size:11px;
+    font-weight:400;
+    letter-spacing:.34em;
+    text-transform:uppercase;
+    color:var(--deep);
+  }
+
+  .line{
+    margin:0;
+    font-family:'Instrument Serif',Georgia,serif;
+    font-style:italic;
+    font-size:clamp(20px,3.4vw,30px);
+    line-height:1.32;
+    color:var(--paper);
+  }
+
+  .field{
+    display:flex;
+    align-items:baseline;
+    gap:12px;
+  }
+
+  .field label{
+    font-size:11px;
+    letter-spacing:.28em;
+    text-transform:uppercase;
+    color:var(--dust);
+  }
+
+  .field input{
+    background:none;
+    border:0;
+    border-bottom:1px solid rgba(247,138,192,.35);
+    color:var(--rose);
+    font-family:inherit;
+    font-size:15px;
+    font-weight:300;
+    letter-spacing:.1em;
+    padding:4px 2px;
+    width:15ch;
+    transition:border-color .25s ease;
+  }
+  .field input:hover{ border-bottom-color:rgba(247,138,192,.7); }
+  .field input:focus{ outline:none; border-bottom-color:var(--deep); }
+  .field input:focus-visible{
+    outline:2px solid var(--deep);
+    outline-offset:6px;
+    border-radius:2px;
+  }
+</style>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+
+  <div id="stage" aria-hidden="true">
+    <div id="fallback">Couldn't load the 3D library. Check your connection, or serve three.js locally.</div>
+  </div>
+
+  <div class="words">
+    <p class="eyebrow">A PROMISE, WOVEN IN LETTERS</p>
+    <p class="line">An endless echo, whispering your name into eternity.</p>
+    <div class="field">
+      <label for="phrase">Your words</label>
+      <input id="phrase" type="text" value="i love you" maxlength="28" autocomplete="off" spellcheck="false">
+    </div>
+  </div>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer }   from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass }       from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass }  from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+/* ---- tuning ------------------------------------------------------- */
+const LAP        = 11;      // seconds for the text to travel once around
+const DEPTH      = 0.62;    // ribbon depth along Z (the band's width on screen)
+const TILT_X     = -0.46;   // lean back (radians)
+const TILT_Y     =  0.38;   // turn to the side (radians)
+const ROWS       = 8;       // rows of text across the band
+const ROW_FILL   = 0.78;    // glyph height as a share of the row — higher = tighter
+const PER_TILE   = 8;       // repeats of the phrase per texture tile
+const BLOOM        = 1.75;    // bloom strength
+const BLOOM_RAD     = 0.42;   // kept tight so the halo fades to true black
+                               // before it reaches the canvas edge — a wider
+                               // radius here is what was tinting the whole
+                               // square into a visible "box"
+const BLOOM_THRESH  = 0.12;   // luminance floor: keeps the near-black
+                               // background from contributing to bloom at all
+const CAM_Z      = 4.5;     // camera distance — lower fills more of the frame
+const TEX_W = 2048, TEX_H = 512;
+/* ------------------------------------------------------------------- */
+
+const stage = document.getElementById('stage');
+const input = document.getElementById('phrase');
+
+/* ---------- 1. geometry: extrude the heart curve along Z ----------- */
+
+/* Resample the heart by arc length. Uniform spacing is what stops the
+   texture stretching at the notch and the bottom point. */
+function heartPoints(count) {
+  const raw = [];
+  const N = 4000;
+  for (let k = 0; k < N; k++) {
+    const t = (2 * Math.PI * k) / N;
+    raw.push(new THREE.Vector2(
+      16 * Math.pow(Math.sin(t), 3),
+      13 * Math.cos(t) - 5 * Math.cos(2 * t)
+        - 2 * Math.cos(3 * t) - Math.cos(4 * t)
+    ));
+  }
+
+  // normalise to about 2.4 units wide, centred
+  const box = new THREE.Box2().setFromPoints(raw);
+  const sizeV = box.getSize(new THREE.Vector2());
+  const mid = box.getCenter(new THREE.Vector2());
+  const s = 2.4 / Math.max(sizeV.x, sizeV.y);
+  for (const p of raw) { p.sub(mid).multiplyScalar(s); }
+
+  // cumulative length, then pick `count` evenly spaced points
+  const cum = [0];
+  for (let i = 1; i <= N; i++) {
+    cum.push(cum[i - 1] + raw[i % N].distanceTo(raw[i - 1]));
+  }
+  const total = cum[N];
+
+  const out = [];
+  let j = 0;
+  for (let m = 0; m <= count; m++) {
+    const want = (m / count) * total;
+    while (j < N && cum[j + 1] < want) j++;
+    const span = (cum[j + 1] - cum[j]) || 1;
+    const g = (want - cum[j]) / span;
+    out.push(raw[j % N].clone().lerp(raw[(j + 1) % N], g));
+  }
+  return { pts: out, length: total };
+}
+
+function ribbon(count) {
+  const { pts, length } = heartPoints(count);
+  const pos = [], uv = [], idx = [];
+
+  for (let i = 0; i <= count; i++) {
+    const p = pts[i];
+    const u = i / count;
+    pos.push(p.x, p.y,  DEPTH / 2);  uv.push(u, 1);
+    pos.push(p.x, p.y, -DEPTH / 2);  uv.push(u, 0);
+  }
+  for (let i = 0; i < count; i++) {
+    const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+    idx.push(a, b, c,  b, d, c);
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv',       new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return { geometry: g, length };
+}
+
+/* ---------- 2. texture: seamless rows of text ---------------------- */
+
+const texCanvas = document.createElement('canvas');
+texCanvas.width = TEX_W;
+texCanvas.height = TEX_H;
+const tctx = texCanvas.getContext('2d');
+
+function paintTexture() {
+  const phrase = ((input.value || '').trim() || 'i love you') + '\u00A0\u00A0\u00A0';
+  const rowH = TEX_H / ROWS;
+  const fontPx = rowH * ROW_FILL;
+
+  tctx.setTransform(1, 0, 0, 1, 0, 0);
+  tctx.fillStyle = '#000';
+  tctx.fillRect(0, 0, TEX_W, TEX_H);
+
+  tctx.font = '300 ' + fontPx + 'px Jost, system-ui, sans-serif';
+  const natural = tctx.measureText(phrase).width;
+
+  // squeeze so exactly PER_TILE repeats span the tile — that's what makes
+  // the texture wrap without a seam
+  const unit = TEX_W / PER_TILE;
+  const squeeze = unit / natural;
+
+  tctx.textBaseline = 'middle';
+  tctx.fillStyle = '#ffa2d1';
+
+  for (let r = 0; r < ROWS; r++) {
+    // nudge each row along so the rows don't line up into columns
+    const stagger = (r * unit * 0.37) % unit;
+    tctx.setTransform(squeeze, 0, 0, 1, 0, 0);
+    for (let k = -1; k <= PER_TILE; k++) {
+      tctx.fillText(phrase, (k * unit + stagger) / squeeze, rowH * (r + 0.5));
+    }
+  }
+  tctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+/* ---------- 3. scene ------------------------------------------------ */
+
+let renderer, scene, camera, composer, material, texture, mesh;
+
+function init() {
+  const size = stage.clientWidth;
+
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(size, size);
+  // Pure black, fully opaque. UnrealBloomPass's composite pass writes
+  // opaque alpha no matter what the renderer's alpha setting is, so a
+  // transparent clear here would still show as a black box — the CSS
+  // mix-blend-mode:screen rule on the canvas is what actually removes it,
+  // and that trick needs true black (not the page's violet) to work.
+  renderer.setClearColor(0x000000, 1);
+  stage.appendChild(renderer.domElement);
+
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
+  camera.position.set(0, 0, CAM_Z);
+
+  const { geometry, length } = ribbon(1600);
+
+  paintTexture();
+  texture = new THREE.CanvasTexture(texCanvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+
+  // tile count that keeps the letters from being stretched, rounded to a
+  // whole number so the wrap stays seamless
+  const tiles = Math.max(1, Math.round(length / (DEPTH * (TEX_W / TEX_H))));
+  texture.repeat.set(tiles, 1);
+
+  material = new THREE.MeshBasicMaterial({
+    map: texture,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    toneMapped: false
+  });
+
+  mesh = new THREE.Mesh(geometry, material);
+  mesh.rotation.x = TILT_X;
+  mesh.rotation.y = TILT_Y;
+  scene.add(mesh);
+
+  composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(new UnrealBloomPass(
+    new THREE.Vector2(size, size), BLOOM, BLOOM_RAD, BLOOM_THRESH
+  ));
+
+  addEventListener('resize', onResize);
+  input.addEventListener('input', () => { paintTexture(); texture.needsUpdate = true; });
+
+  renderer.setAnimationLoop(tick);
+}
+
+function onResize() {
+  const size = stage.clientWidth;
+  renderer.setSize(size, size);
+  composer.setSize(size, size);
+  camera.aspect = 1;
+  camera.updateProjectionMatrix();
+}
+
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function tick(now) {
+  if (!reduced) {
+    // pure U scroll — the mesh itself never moves
+    texture.offset.x = -(now / 1000 / LAP) % 1;
+  }
+  composer.render();
+}
+
+try {
+  init();
+} catch (err) {
+  console.error(err);
+  document.getElementById('fallback').classList.add('show');
+}
+</script>
+
+<script>
+  // if the module never ran (CDN blocked), say so rather than showing nothing
+  setTimeout(() => {
+    const stage = document.getElementById('stage');
+    if (!stage.querySelector('canvas')) {
+      document.getElementById('fallback').classList.add('show');
+    }
+  }, 4000);
+</script>
+</body>
+</html>
